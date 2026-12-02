@@ -80,6 +80,9 @@ Weitere Dateien:
   Pools und Bahnen (Swimlanes) gibt es horizontal und vertikal (`isHorizontal` im BPMN-DI): Die Palette hat einen
   zusätzlichen Eintrag für vertikale Pools, das Kontextmenü eines Pools wechselt die Ausrichtung
   (Modul `OrientationModule` in `bpmn-editor.js`, Befehl `hbe.participant.toggleOrientation`, rückgängig machbar).
+- `src/components/prozess/components/process_model.rs` – automatisch erzeugtes Prozessmodell (Reiter «Modell»),
+  Bahnen horizontal oder vertikal umschaltbar. Das Layout rechnet in Flussrichtung `u` und Querrichtung `v`;
+  `Geo` bildet beim Zeichnen je nach Ausrichtung auf x/y ab.
 - `migrations/` – SQL-Migrationen, fortlaufend nummeriert (`0006_….sql`)
 
 ## Konventionen

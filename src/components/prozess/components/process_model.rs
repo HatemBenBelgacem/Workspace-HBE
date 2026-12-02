@@ -8,32 +8,112 @@ use leptos::prelude::*;
 
 use crate::backend::prozess::model::{ProcessStep, child_steps, has_branches};
 
-/// Breite der Pool-Beschriftung ganz links.
+/// Breite des Pool-Kopfes (links bzw. oben).
 const POOL_W: f64 = 30.0;
+/// Breite des Bahn-Kopfes (links bzw. oben).
 const LANE_LABEL_W: f64 = 36.0;
-/// Mindesthöhe einer Bahn (ein einzelner Prozessstrom).
-const LANE_H: f64 = 150.0;
-/// Vertikaler Abstand pro Ebene; die beiden Ströme einer Verzweigung liegen mindestens zwei Ebenen auseinander.
-const LEVEL_H: f64 = 80.0;
-/// Breite einer Aufgaben-Spalte inkl. Abstand zur nächsten.
-const COL_W: f64 = 180.0;
-/// Breite einer Spalte mit Zwischenereignis.
-const EVENT_COL: f64 = 100.0;
 const BOX_W: f64 = 140.0;
 const BOX_H: f64 = 72.0;
 const EVENT_R: f64 = 14.0;
-const FIRST_X: f64 = LANE_LABEL_W + 80.0;
+/// Position der ersten Spalte in Flussrichtung (nach dem Bahn-Kopf und dem Startereignis).
+const FIRST_U: f64 = LANE_LABEL_W + 80.0;
 /// Halbe Diagonale der Gateway-Raute.
 const GW_HALF: f64 = 20.0;
-/// Spalte der Verzweigung; links der Raute steht die Frage.
-const SPLIT_COL: f64 = 140.0;
-/// Spalte der Zusammenführung.
-const JOIN_COL: f64 = 80.0;
 /// Zusätzlicher Platz nach einem Endpunkt für das Endereignis.
 const END_SPACE: f64 = 60.0;
 /// Abstand vom Ereignis-Mittelpunkt zur Kante der Aufgabe.
 const EVENT_GAP: f64 = 36.0;
 const NO_ROLE: &str = "Ohne Rolle";
+
+/// Ausrichtung des Diagramms und die davon abhängigen Masse.
+///
+/// Das Layout rechnet in zwei Richtungen: `u` ist die Flussrichtung (horizontal: nach rechts,
+/// vertikal: nach unten), `v` die Querrichtung, in der Bahnen und Ebenen aufeinander folgen
+/// (horizontal: nach unten, vertikal: nach rechts). Erst beim Zeichnen wird auf x/y abgebildet.
+#[derive(Clone, Copy)]
+struct Geo {
+    vertical: bool,
+    /// Mindestgrösse einer Bahn quer zum Fluss (ein einzelner Prozessstrom).
+    lane: f64,
+    /// Lage der Ebene 0 innerhalb der Bahn, quer zum Fluss.
+    lane_center: f64,
+    /// Abstand pro Ebene; die beiden Ströme einer Verzweigung liegen mindestens zwei Ebenen auseinander.
+    level: f64,
+    /// Länge einer Aufgaben-Spalte inkl. Abstand zur nächsten.
+    col: f64,
+    /// Länge einer Spalte mit Zwischenereignis.
+    event_col: f64,
+    /// Spalte der Verzweigung (Platz für die Frage).
+    split_col: f64,
+    /// Spalte der Zusammenführung.
+    join_col: f64,
+    /// Ausdehnung einer Aufgabe in Fluss- bzw. Querrichtung.
+    box_u: f64,
+    box_v: f64,
+}
+
+impl Geo {
+    fn new(vertical: bool) -> Self {
+        if vertical {
+            // Datenobjekte stehen rechts der Aufgabe, deshalb sind die Bahnen breiter.
+            Self {
+                vertical,
+                lane: 290.0,
+                lane_center: 95.0,
+                level: 270.0,
+                col: 130.0,
+                event_col: 90.0,
+                split_col: 100.0,
+                join_col: 80.0,
+                box_u: BOX_H,
+                box_v: BOX_W,
+            }
+        } else {
+            Self {
+                vertical,
+                lane: 150.0,
+                lane_center: 75.0,
+                level: 80.0,
+                col: 180.0,
+                event_col: 100.0,
+                split_col: 140.0,
+                join_col: 80.0,
+                box_u: BOX_W,
+                box_v: BOX_H,
+            }
+        }
+    }
+
+    /// Punkt in Fluss-/Querrichtung → Bildschirmkoordinaten.
+    fn pt(&self, u: f64, v: f64) -> (f64, f64) {
+        if self.vertical { (v, u) } else { (u, v) }
+    }
+
+    /// Rechteck in Fluss-/Querrichtung → (x, y, Breite, Höhe).
+    fn rect(&self, u: f64, v: f64, du: f64, dv: f64) -> (f64, f64, f64, f64) {
+        if self.vertical { (v, u, dv, du) } else { (u, v, du, dv) }
+    }
+
+    /// Linienzug durch die Punkte; doppelte Punkte fallen weg, damit die Pfeilspitze stimmt.
+    fn path(&self, points: &[(f64, f64)]) -> String {
+        let mut d = String::new();
+        let mut last: Option<(f64, f64)> = None;
+        for &(u, v) in points {
+            if last == Some((u, v)) {
+                continue;
+            }
+            let (x, y) = self.pt(u, v);
+            d.push_str(&format!("{} {x} {y} ", if last.is_none() { "M" } else { "L" }));
+            last = Some((u, v));
+        }
+        d.trim_end().to_string()
+    }
+
+    /// Beschriftung "Ja"/"Nein" an der Kante von der Verzweigung zum Strom auf Höhe `v`.
+    fn branch_label(&self, split_u: f64, v: f64) -> (f64, f64) {
+        if self.vertical { (v + 6.0, split_u + GW_HALF + 12.0) } else { (split_u + 6.0, v - 6.0) }
+    }
+}
 
 enum NodeKind {
     /// Aufgabe, Teilprozess oder Zwischenereignis.
@@ -44,44 +124,54 @@ enum NodeKind {
     Join { parallel: bool },
 }
 
-/// Ein Element im Diagramm. Die y-Position ergibt sich erst, wenn die Höhe aller Bahnen bekannt ist:
-/// Bahn (Rolle) plus Ebene innerhalb der Bahn.
+/// Ein Element im Diagramm. Die Lage quer zum Fluss ergibt sich erst, wenn die Grösse aller Bahnen
+/// bekannt ist: Bahn (Rolle) plus Ebene innerhalb der Bahn.
 struct Node {
     kind: NodeKind,
-    /// Linke Kante der Spalte.
-    x: f64,
+    /// Beginn der Spalte in Flussrichtung.
+    u: f64,
     lane: usize,
     level: i32,
 }
 
 impl Node {
-    fn width(&self) -> f64 {
+    fn width(&self, geo: &Geo) -> f64 {
         match &self.kind {
             NodeKind::Step(step) if step.is_event() => 2.0 * EVENT_R,
-            NodeKind::Step(_) => BOX_W,
-            NodeKind::Split { .. } => SPLIT_COL,
-            NodeKind::Join { .. } => JOIN_COL,
+            NodeKind::Step(_) => geo.box_u,
+            NodeKind::Split { .. } => geo.split_col,
+            NodeKind::Join { .. } => geo.join_col,
         }
     }
 
-    fn center_x(&self) -> f64 {
-        self.x + self.width() / 2.0
+    fn center_u(&self, geo: &Geo) -> f64 {
+        self.u + self.width(geo) / 2.0
     }
 
-    fn half_w(&self) -> f64 {
+    /// Halbe Ausdehnung in Flussrichtung.
+    fn half_u(&self, geo: &Geo) -> f64 {
         match &self.kind {
             NodeKind::Step(step) if step.is_event() => EVENT_R,
-            NodeKind::Step(_) => BOX_W / 2.0,
+            NodeKind::Step(_) => geo.box_u / 2.0,
             _ => GW_HALF,
         }
     }
 
-    /// Breite, um die die nächste Spalte nach rechts rückt.
-    fn advance(&self) -> f64 {
+    /// Halbe Ausdehnung quer zum Fluss.
+    fn half_v(&self, geo: &Geo) -> f64 {
         match &self.kind {
-            NodeKind::Step(step) if step.is_event() => EVENT_COL,
-            NodeKind::Step(_) => COL_W,
-            _ => self.width(),
+            NodeKind::Step(step) if step.is_event() => EVENT_R,
+            NodeKind::Step(_) => geo.box_v / 2.0,
+            _ => GW_HALF,
+        }
+    }
+
+    /// Länge, um die die nächste Spalte in Flussrichtung rückt.
+    fn advance(&self, geo: &Geo) -> f64 {
+        match &self.kind {
+            NodeKind::Step(step) if step.is_event() => geo.event_col,
+            NodeKind::Step(_) => geo.col,
+            _ => self.width(geo),
         }
     }
 }
@@ -107,7 +197,7 @@ struct End {
     label: String,
 }
 
-/// Vertikaler Platzbedarf (Ebenen über bzw. unter dem eigenen Strom).
+/// Platzbedarf quer zum Fluss (Ebenen vor bzw. nach dem eigenen Strom).
 #[derive(Clone, Copy, Default)]
 struct Extent {
     above: i32,
@@ -136,11 +226,12 @@ fn element_extent(all: &[ProcessStep], step: &ProcessStep) -> Extent {
     Extent { above: d + yes.above, below: d + no.below }
 }
 
-/// Ordnet die Elemente an: Die beiden Ströme einer Verzweigung laufen parallel, der erste oberhalb
-/// und der zweite unterhalb, das Gateway steht genau in der Mitte. Bahnen wachsen mit der Zahl der
-/// benötigten Ebenen.
+/// Ordnet die Elemente an: Die beiden Ströme einer Verzweigung laufen parallel, der erste vor
+/// (oberhalb bzw. links) und der zweite nach dem Strom der Verzweigung, das Gateway steht genau in
+/// der Mitte. Bahnen wachsen mit der Zahl der benötigten Ebenen.
 struct Layout<'a> {
     all: &'a [ProcessStep],
+    geo: Geo,
     nodes: Vec<Node>,
     sequence_edges: Vec<(usize, usize)>,
     branches: Vec<Branch>,
@@ -150,13 +241,14 @@ struct Layout<'a> {
     ends: Vec<End>,
     /// Element des als Startpunkt markierten Schritts.
     start: Option<usize>,
-    x: f64,
+    u: f64,
 }
 
 impl<'a> Layout<'a> {
-    fn new(all: &'a [ProcessStep]) -> Self {
+    fn new(all: &'a [ProcessStep], geo: Geo) -> Self {
         Self {
             all,
+            geo,
             nodes: Vec::new(),
             sequence_edges: Vec::new(),
             branches: Vec::new(),
@@ -164,7 +256,7 @@ impl<'a> Layout<'a> {
             lane_levels: Vec::new(),
             ends: Vec::new(),
             start: None,
-            x: FIRST_X,
+            u: FIRST_U,
         }
     }
 
@@ -187,8 +279,8 @@ impl<'a> Layout<'a> {
     }
 
     fn push(&mut self, kind: NodeKind, lane: usize, level: i32) -> usize {
-        let node = Node { kind, x: self.x, lane, level };
-        self.x += node.advance();
+        let node = Node { kind, u: self.u, lane, level };
+        self.u += node.advance(&self.geo);
         self.occupy(lane, level);
         self.nodes.push(node);
         self.nodes.len() - 1
@@ -197,7 +289,7 @@ impl<'a> Layout<'a> {
     /// Setzt nach dem Element ein Endereignis und schafft Platz dafür.
     fn end_at(&mut self, node: usize, step: &ProcessStep) {
         self.ends.push(End { node, event: step.end_event.clone(), label: step.end_label.clone() });
-        self.x += END_SPACE;
+        self.u += END_SPACE;
     }
 
     /// Legt eine Folge von Schritten auf einer Ebene an; liefert erstes und letztes Element.
@@ -251,12 +343,12 @@ impl<'a> Layout<'a> {
         let split = self.push(NodeKind::Split { question, parallel }, lane, level);
         self.sequence_edges.push((task, split));
 
-        let branch_x = self.x;
+        let branch_u = self.u;
         let yes = self.sequence(yes_steps, level - d);
-        let yes_end = self.x;
-        self.x = branch_x;
+        let yes_end = self.u;
+        self.u = branch_u;
         let no = self.sequence(no_steps, level + d);
-        self.x = self.x.max(yes_end);
+        self.u = self.u.max(yes_end);
 
         // Endet jeder Zweig mit einem Endpunkt, gibt es nichts zusammenzuführen.
         let ends_in = |steps: Option<(usize, Option<usize>)>| matches!(steps, Some((_, None)));
@@ -283,11 +375,43 @@ impl<'a> Layout<'a> {
     }
 }
 
-/// Zeichnet die Schritte als BPMN-2.0-Diagramm.
+/// Zeichnet die Schritte als BPMN-2.0-Diagramm; die Bahnen lassen sich horizontal oder vertikal
+/// anordnen.
 #[component]
 pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
-    let mut layout = Layout::new(&steps);
-    let Some((first, last)) = layout.sequence(child_steps(&steps, None, None), 0) else {
+    let vertical = RwSignal::new(false);
+    let button = move |is_vertical: bool, text: &'static str, title: &'static str| {
+        view! {
+            <button
+                class="btn btn-sm join-item"
+                class:btn-active=move || vertical.get() == is_vertical
+                title=title
+                on:click=move |_| vertical.set(is_vertical)
+            >
+                {text}
+            </button>
+        }
+    };
+    let empty = steps.is_empty();
+    view! {
+        <div class="space-y-3">
+            {(!empty).then(|| view! {
+                <div class="flex items-center gap-2">
+                    <span class="text-sm text-base-content/70">"Bahnen:"</span>
+                    <div class="join">
+                        {button(false, "Horizontal", "Bahnen untereinander, Ablauf von links nach rechts")}
+                        {button(true, "Vertikal", "Bahnen nebeneinander, Ablauf von oben nach unten")}
+                    </div>
+                </div>
+            })}
+            {move || diagram(&name, &steps, Geo::new(vertical.get()))}
+        </div>
+    }
+}
+
+fn diagram(name: &str, steps: &[ProcessStep], geo: Geo) -> AnyView {
+    let mut layout = Layout::new(steps, geo);
+    let Some((first, last)) = layout.sequence(child_steps(steps, None, None), 0) else {
         return view! {
             <p class="text-base-content/60">
                 "Sobald du Schritte erfasst, erscheint hier das Prozessmodell."
@@ -301,46 +425,49 @@ pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
     }
     // Ohne festgelegten Startpunkt beginnt der Prozess beim ersten Schritt.
     let start = layout.start.unwrap_or(first);
-    let Layout { nodes, sequence_edges, branches, lanes, lane_levels, ends, x: end_x, .. } = layout;
+    let Layout { nodes, sequence_edges, branches, lanes, lane_levels, ends, u: end_u, .. } = layout;
+    let vertical = geo.vertical;
 
-    // Bahnhöhen: eine Grundhöhe plus eine Ebene je zusätzlichem Strom.
-    let lane_heights: Vec<f64> = lane_levels
+    // Bahngrösse quer zum Fluss: eine Grundgrösse plus eine Ebene je zusätzlichem Strom.
+    let lane_sizes: Vec<f64> = lane_levels
         .iter()
-        .map(|&(min, max)| LANE_H + (max - min) as f64 * LEVEL_H)
+        .map(|&(min, max)| geo.lane + (max - min) as f64 * geo.level)
         .collect();
-    let lane_tops: Vec<f64> = lane_heights
+    let lane_starts: Vec<f64> = lane_sizes
         .iter()
-        .scan(0.0, |top, h| {
-            let current = *top;
-            *top += h;
+        .scan(0.0, |start, size| {
+            let current = *start;
+            *start += size;
             Some(current)
         })
         .collect();
-    let level_y = |lane: usize, level: i32| {
-        lane_tops[lane] + LANE_H / 2.0 + (level - lane_levels[lane].0) as f64 * LEVEL_H
+    let level_v = |lane: usize, level: i32| {
+        lane_starts[lane] + geo.lane_center + (level - lane_levels[lane].0) as f64 * geo.level
     };
-    let y = |node: &Node| level_y(node.lane, node.level);
-    let left = |node: &Node| (node.center_x() - node.half_w(), y(node));
-    let right = |node: &Node| (node.center_x() + node.half_w(), y(node));
+    let v = |node: &Node| level_v(node.lane, node.level);
+    let cu = |node: &Node| node.center_u(&geo);
+    // Eingang und Ausgang eines Elements in Flussrichtung.
+    let entry = |node: &Node| (cu(node) - node.half_u(&geo), v(node));
+    let exit = |node: &Node| (cu(node) + node.half_u(&geo), v(node));
 
-    let height: f64 = lane_heights.iter().sum();
+    let cross: f64 = lane_sizes.iter().sum();
 
-    // Endereignisse rechts der Endpunkte.
+    // Endereignisse nach den Endpunkten.
     let end_events: Vec<(f64, f64, f64, String, String)> = ends
         .into_iter()
         .map(|end| {
-            let (x, y) = right(&nodes[end.node]);
-            (x, x + EVENT_GAP, y, end.event, end.label)
+            let (u, v) = exit(&nodes[end.node]);
+            (u, u + EVENT_GAP, v, end.event, end.label)
         })
         .collect();
-    let lanes_width = end_events
+    let lanes_len = end_events
         .iter()
-        .map(|(_, cx, ..)| cx + EVENT_R)
-        .fold(end_x, f64::max)
+        .map(|(_, cu, ..)| cu + EVENT_R)
+        .fold(end_u, f64::max)
         + 30.0;
-    let width = POOL_W + lanes_width;
+    let (width, height) = geo.pt(POOL_W + lanes_len, cross);
 
-    // Startereignis: links des Startpunkts; hat dieser schon einen eingehenden Pfeil, darüber.
+    // Startereignis: vor dem Startpunkt; hat dieser schon einen eingehenden Pfeil, seitlich davon.
     let has_incoming = sequence_edges.iter().any(|&(_, to)| to == start)
         || branches.iter().any(|b| matches!(b.steps, Some((first, _)) if first == start));
     let start_node = &nodes[start];
@@ -348,104 +475,113 @@ pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
         NodeKind::Step(step) if step.is_start => (step.start_event.clone(), step.start_label.clone()),
         _ => (String::new(), String::new()),
     };
-    let (start_cx, start_cy, start_path, start_label_view) = if has_incoming {
-        let (cx, top) = match &start_node.kind {
-            NodeKind::Step(step) if step.is_event() => (start_node.center_x(), y(start_node) - EVENT_R),
-            // Rechts oben, weil links oben das Input-Datenobjekt steht.
-            _ => (start_node.x + BOX_W - 18.0, y(start_node) - BOX_H / 2.0),
+    let (start_u, start_v, start_path) = if has_incoming {
+        let u = match &start_node.kind {
+            NodeKind::Step(step) if step.is_event() => cu(start_node),
+            // Zum Ende der Aufgabe hin, weil am Anfang das Input-Datenobjekt steht.
+            _ => cu(start_node) + start_node.half_u(&geo) - 18.0,
         };
-        let cy = top - 24.0;
-        let label = event_label(&start_label, cx + EVENT_R + 4.0, cy + 4.0, "start");
-        (cx, cy, format!("M {cx} {} V {top}", cy + EVENT_R), label)
+        let edge = v(start_node) - start_node.half_v(&geo);
+        let sv = edge - 24.0;
+        (u, sv, geo.path(&[(u, sv + EVENT_R), (u, edge)]))
     } else {
-        let (x, y) = left(start_node);
-        let cx = x - EVENT_GAP;
-        let label = event_label(&start_label, cx, y + EVENT_R + 12.0, "middle");
-        (cx, y, format!("M {} {y} H {x}", cx + EVENT_R), label)
+        let (u, sv) = entry(start_node);
+        let su = u - EVENT_GAP;
+        (su, sv, geo.path(&[(su + EVENT_R, sv), (u, sv)]))
+    };
+    let (start_cx, start_cy) = geo.pt(start_u, start_v);
+    let start_label_view = match (vertical, has_incoming) {
+        (false, true) => event_label(&start_label, start_cx + EVENT_R + 4.0, start_cy + 4.0, "start"),
+        (false, false) => event_label(&start_label, start_cx, start_cy + EVENT_R + 12.0, "middle"),
+        (true, true) => event_label(&start_label, start_cx, start_cy - EVENT_R - 18.0, "middle"),
+        (true, false) => event_label(&start_label, start_cx + EVENT_R + 6.0, start_cy + 4.0, "start"),
     };
 
     let lane_views = lanes
         .iter()
         .enumerate()
         .map(|(i, name)| {
-            let (top, h) = (lane_tops[i], lane_heights[i]);
-            let label_cx = LANE_LABEL_W / 2.0;
-            let label_cy = top + h / 2.0;
+            let (lx, ly, lw, lh) = geo.rect(0.0, lane_starts[i], lanes_len, lane_sizes[i]);
+            let (hx, hy, hw, hh) = geo.rect(0.0, lane_starts[i], LANE_LABEL_W, lane_sizes[i]);
+            let (label_cx, label_cy) = (hx + hw / 2.0, hy + hh / 2.0);
+            let rotate = (!vertical).then(|| format!("rotate(-90 {label_cx} {label_cy})"));
             view! {
-                <rect x="0" y=top width=lanes_width height=h class="fill-base-100 stroke-base-300"/>
-                <rect x="0" y=top width=LANE_LABEL_W height=h class="fill-base-200 stroke-base-300"/>
+                <rect x=lx y=ly width=lw height=lh class="fill-base-100 stroke-base-300"/>
+                <rect x=hx y=hy width=hw height=hh class="fill-base-200 stroke-base-300"/>
                 <text
                     x=label_cx
                     y=label_cy
-                    transform=format!("rotate(-90 {label_cx} {label_cy})")
+                    transform=rotate
                     text-anchor="middle"
                     dominant-baseline="middle"
                     font-size="12"
                     font-weight="600"
                     class="fill-base-content"
                 >
-                    {truncate(name, 18)}
+                    {truncate(name, if vertical { 36 } else { 18 })}
                 </text>
             }
         })
         .collect_view();
 
-    // Von einem Gateway aus senkrecht über die obere bzw. untere Spitze zur Ebene `ty`.
-    let vertex_toward = |gateway: &Node, ty: f64| {
-        let (gx, gy) = (gateway.center_x(), y(gateway));
-        if ty < gy {
-            (gx, gy - GW_HALF)
-        } else if ty > gy {
-            (gx, gy + GW_HALF)
+    // Von einem Gateway aus quer zum Fluss über die seitliche Spitze zur Ebene `tv`.
+    let vertex_toward = |gateway: &Node, tv: f64| {
+        let (gu, gv) = (cu(gateway), v(gateway));
+        if tv < gv {
+            (gu, gv - GW_HALF)
+        } else if tv > gv {
+            (gu, gv + GW_HALF)
         } else {
-            (gx + GW_HALF, gy)
+            (gu + GW_HALF, gv)
         }
     };
 
     let mut paths: Vec<(String, Option<(f64, f64, &'static str)>)> = sequence_edges
         .iter()
         .map(|&(from, to)| {
-            let (sx, sy) = right(&nodes[from]);
-            let (tx, ty) = left(&nodes[to]);
-            let mid_x = sx + (tx - sx) / 2.0;
-            (format!("M {sx} {sy} H {mid_x} V {ty} H {tx}"), None)
+            let (su, sv) = exit(&nodes[from]);
+            let (tu, tv) = entry(&nodes[to]);
+            let mid = su + (tu - su) / 2.0;
+            (geo.path(&[(su, sv), (mid, sv), (mid, tv), (tu, tv)]), None)
         })
         .collect();
 
     for branch in &branches {
         let split = &nodes[branch.split];
+        let label_at = |tv: f64, label: &'static str| {
+            let (x, y) = geo.branch_label(cu(split), tv);
+            (x, y, label)
+        };
         match (branch.steps, branch.join) {
             (Some((first, last)), join) => {
-                let (tx, ty) = left(&nodes[first]);
-                let (sx, sy) = vertex_toward(split, ty);
-                let out = if sy == ty {
-                    format!("M {sx} {sy} H {tx}")
-                } else {
-                    format!("M {sx} {sy} V {ty} H {tx}")
-                };
-                paths.push((out, branch.label.map(|label| (split.center_x() + 6.0, ty - 6.0, label))));
+                let (tu, tv) = entry(&nodes[first]);
+                let (su, sv) = vertex_toward(split, tv);
+                paths.push((
+                    geo.path(&[(su, sv), (su, tv), (tu, tv)]),
+                    branch.label.map(|label| label_at(tv, label)),
+                ));
 
                 // Ein Zweig mit Endpunkt führt nicht zurück zur Zusammenführung.
                 if let (Some(last), Some(join)) = (last, join) {
                     let join = &nodes[join];
-                    let (lx, ly) = right(&nodes[last]);
-                    let (jx, jy) = vertex_toward(join, ly);
-                    let back = if jy == ly {
-                        format!("M {lx} {ly} H {}", join.center_x() - GW_HALF)
+                    let (lu, lv) = exit(&nodes[last]);
+                    let (ju, jv) = vertex_toward(join, lv);
+                    let back = if jv == lv {
+                        geo.path(&[(lu, lv), (cu(join) - GW_HALF, lv)])
                     } else {
-                        format!("M {lx} {ly} H {jx} V {jy}")
+                        geo.path(&[(lu, lv), (ju, lv), (ju, jv)])
                     };
                     paths.push((back, None));
                 }
             }
             (None, Some(join)) => {
                 let join = &nodes[join];
-                let ly = level_y(split.lane, branch.level);
-                let (sx, sy) = vertex_toward(split, ly);
-                let (jx, jy) = vertex_toward(join, ly);
+                let lv = level_v(split.lane, branch.level);
+                let (su, sv) = vertex_toward(split, lv);
+                let (ju, jv) = vertex_toward(join, lv);
                 paths.push((
-                    format!("M {sx} {sy} V {ly} H {jx} V {jy}"),
-                    branch.label.map(|label| (sx + 6.0, ly - 6.0, label)),
+                    geo.path(&[(su, sv), (su, lv), (ju, lv), (ju, jv)]),
+                    branch.label.map(|label| label_at(lv, label)),
                 ));
             }
             // Ein leerer Zweig hat immer eine Zusammenführung.
@@ -473,25 +609,32 @@ pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
 
     let node_views = nodes
         .iter()
-        .map(|node| match &node.kind {
-            NodeKind::Step(step) if step.is_event() => {
-                intermediate_event_view(step, node.center_x(), y(node)).into_any()
+        .map(|node| {
+            let (cx, cy) = geo.pt(cu(node), v(node));
+            match &node.kind {
+                NodeKind::Step(step) if step.is_event() => intermediate_event_view(step, cx, cy, vertical).into_any(),
+                NodeKind::Step(step) => task_view(step, cx - BOX_W / 2.0, cy, vertical).into_any(),
+                NodeKind::Split { question, parallel } => {
+                    gateway_view(cx, cy, question, *parallel, vertical).into_any()
+                }
+                NodeKind::Join { parallel } => gateway_view(cx, cy, "", *parallel, vertical).into_any(),
             }
-            NodeKind::Step(step) => task_view(step, node.x, y(node)).into_any(),
-            NodeKind::Split { question, parallel } => {
-                gateway_view(node.center_x(), y(node), question, *parallel).into_any()
-            }
-            NodeKind::Join { parallel } => gateway_view(node.center_x(), y(node), "", *parallel).into_any(),
         })
         .collect_view();
 
     let end_views = end_events
         .into_iter()
-        .map(|(x, cx, cy, event, label)| {
+        .map(|(u, eu, ev, event, label)| {
             let title = if event.is_empty() { "Endereignis".to_string() } else { format!("Endereignis: {event}") };
+            let (cx, cy) = geo.pt(eu, ev);
+            let label_view = if vertical {
+                event_label(&label, cx + EVENT_R + 6.0, cy + 4.0, "start")
+            } else {
+                event_label(&label, cx, cy + EVENT_R + 14.0, "middle")
+            };
             view! {
                 <path
-                    d=format!("M {x} {cy} H {}", cx - EVENT_R)
+                    d=geo.path(&[(u, ev), (eu - EVENT_R, ev)])
                     stroke-width="1.5"
                     marker-end="url(#bpmn-arrow)"
                     class="stroke-base-content"
@@ -501,15 +644,18 @@ pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
                     <circle cx=cx cy=cy r=EVENT_R stroke-width="4" class="fill-base-100 stroke-error"/>
                     {event_icon(&event, cx, cy, true)}
                 </g>
-                {event_label(&label, cx, cy + EVENT_R + 14.0, "middle")}
+                {label_view}
             }
         })
         .collect_view();
 
     let start_title =
         if start_event.is_empty() { "Startereignis".to_string() } else { format!("Startereignis: {start_event}") };
-    let pool_cx = POOL_W / 2.0;
-    let pool_cy = height / 2.0;
+    // Pool-Kopf mit dem Prozessnamen: links (horizontal) bzw. oben (vertikal).
+    let (pool_w, pool_h) = geo.pt(POOL_W, cross);
+    let (pool_cx, pool_cy) = (pool_w / 2.0, pool_h / 2.0);
+    let pool_rotate = (!vertical).then(|| format!("rotate(-90 {pool_cx} {pool_cy})"));
+    let (shift_x, shift_y) = geo.pt(POOL_W, 0.0);
 
     view! {
         <div class="overflow-x-auto rounded-box border border-base-300">
@@ -528,22 +674,21 @@ pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
                     </marker>
                 </defs>
 
-                // Pool mit dem Prozessnamen
-                <rect x="0" y="0" width=POOL_W height=height class="fill-base-300 stroke-base-content/40"/>
+                <rect x="0" y="0" width=pool_w height=pool_h class="fill-base-300 stroke-base-content/40"/>
                 <text
                     x=pool_cx
                     y=pool_cy
-                    transform=format!("rotate(-90 {pool_cx} {pool_cy})")
+                    transform=pool_rotate
                     text-anchor="middle"
                     dominant-baseline="middle"
                     font-size="13"
                     font-weight="700"
                     class="fill-base-content"
                 >
-                    {truncate(&name, 40)}
+                    {truncate(name, if vertical { 60 } else { 40 })}
                 </text>
 
-                <g transform=format!("translate({POOL_W} 0)")>
+                <g transform=format!("translate({shift_x} {shift_y})")>
                     {lane_views}
 
                     // Startereignis
@@ -566,7 +711,9 @@ pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
     .into_any()
 }
 
-fn task_view(step: &ProcessStep, x: f64, cy: f64) -> impl IntoView {
+/// Aufgabe mit linker Kante `x` und Mitte `cy`. Datenobjekte stehen horizontal über bzw. unter der
+/// Aufgabe, vertikal rechts daneben (oben Input, unten Output), damit die Pfeile frei bleiben.
+fn task_view(step: &ProcessStep, x: f64, cy: f64, vertical: bool) -> impl IntoView {
     let top = cy - BOX_H / 2.0;
     let center_x = x + BOX_W / 2.0;
     let lines = wrap(&step.activity, 17, 3);
@@ -609,6 +756,25 @@ fn task_view(step: &ProcessStep, x: f64, cy: f64) -> impl IntoView {
     // Eine Aufruf-Aktivität hat nach BPMN einen dicken Rahmen.
     let border = if step.called_process_id.is_some() { "4" } else { "1.5" };
 
+    // Lage der Datenobjekte (Blatt links oben) und ihre Assoziation zur Aufgabe.
+    let (input, output) = if vertical {
+        let ox = x + BOX_W + 12.0;
+        let (iy, oy) = (top, top + BOX_H - DATA_H);
+        (
+            (ox, iy, format!("M {ox} {} H {}", iy + DATA_H / 2.0, x + BOX_W)),
+            (ox, oy, format!("M {} {} H {}", x + BOX_W, oy + DATA_H / 2.0, ox - 2.0)),
+        )
+    } else {
+        let ox = x + 6.0;
+        let mid = ox + DATA_W / 2.0;
+        let (iy, oy) = (top - 30.0, top + BOX_H + 8.0);
+        (
+            (ox, iy, format!("M {mid} {} V {}", iy + DATA_H, iy + DATA_H + 12.0)),
+            (ox, oy, format!("M {mid} {} V {oy}", oy - 8.0)),
+        )
+    };
+    let label_max = if vertical { 14 } else { 20 };
+
     view! {
         <g>
             <title>{tooltip}</title>
@@ -631,14 +797,14 @@ fn task_view(step: &ProcessStep, x: f64, cy: f64) -> impl IntoView {
                 </text>
             })}
             {marker_views}
-            <DataObject text=step.input.clone() x=x y=top - 30.0 above=true/>
-            <DataObject text=step.output.clone() x=x y=top + BOX_H + 8.0 above=false/>
+            <DataObject text=step.input.clone() x=input.0 y=input.1 link=input.2 input=true label_max/>
+            <DataObject text=step.output.clone() x=output.0 y=output.1 link=output.2 input=false label_max/>
         </g>
     }
 }
 
-/// Zwischenereignis: doppelter Kreis mit Symbol, Bezeichnung darunter.
-fn intermediate_event_view(step: &ProcessStep, cx: f64, cy: f64) -> impl IntoView {
+/// Zwischenereignis: doppelter Kreis mit Symbol, Bezeichnung darunter (vertikal rechts daneben).
+fn intermediate_event_view(step: &ProcessStep, cx: f64, cy: f64, vertical: bool) -> impl IntoView {
     let throwing = matches!(step.event_type.as_str(), "Nachricht senden" | "Signal senden" | "Eskalation");
     let icon = match step.event_type.as_str() {
         "Nachricht empfangen" | "Nachricht senden" => "Nachricht",
@@ -647,17 +813,22 @@ fn intermediate_event_view(step: &ProcessStep, cx: f64, cy: f64) -> impl IntoVie
     };
     let lines = wrap(&step.activity, 16, 2);
     let tooltip = format!("{}\nZwischenereignis: {}\nRolle: {}", step.activity, step.event_type, step.role);
+    let (label_x, label_y, anchor) = if vertical {
+        (cx + EVENT_R + 6.0, cy + 4.0 - (lines.len() as f64 - 1.0) * 6.0, "start")
+    } else {
+        (cx, cy + EVENT_R + 13.0, "middle")
+    };
     view! {
         <g>
             <title>{tooltip}</title>
             <circle cx=cx cy=cy r=EVENT_R stroke-width="1.5" class="fill-base-100 stroke-warning"/>
             <circle cx=cx cy=cy r=EVENT_R - 3.0 stroke-width="1.5" fill="none" class="stroke-warning"/>
             {event_icon(icon, cx, cy, throwing)}
-            <text text-anchor="middle" font-size="10" font-weight="600" class="fill-base-content">
+            <text text-anchor=anchor font-size="10" font-weight="600" class="fill-base-content">
                 {lines
                     .into_iter()
                     .enumerate()
-                    .map(|(i, line)| view! { <tspan x=cx y=cy + EVENT_R + 13.0 + i as f64 * 12.0>{line}</tspan> })
+                    .map(|(i, line)| view! { <tspan x=label_x y=label_y + i as f64 * 12.0>{line}</tspan> })
                     .collect_view()}
             </text>
         </g>
@@ -830,9 +1001,9 @@ fn marker_view(marker: &str, x: f64, y: f64) -> AnyView {
     }
 }
 
-/// Gateway (Raute): exklusiv mit X, parallel mit +. Die Frage steht links oberhalb, damit die
-/// senkrechten Linien zu den beiden Strömen frei bleiben.
-fn gateway_view(cx: f64, cy: f64, question: &str, parallel: bool) -> impl IntoView {
+/// Gateway (Raute): exklusiv mit X, parallel mit +. Die Frage steht links oberhalb (vertikal rechts
+/// oberhalb), damit die Linien zu den beiden Strömen frei bleiben.
+fn gateway_view(cx: f64, cy: f64, question: &str, parallel: bool, vertical: bool) -> impl IntoView {
     let d = 7.0;
     let symbol = if parallel {
         format!("M {} {cy} H {} M {cx} {} V {}", cx - 9.0, cx + 9.0, cy - 9.0, cy + 9.0)
@@ -846,7 +1017,7 @@ fn gateway_view(cx: f64, cy: f64, question: &str, parallel: bool) -> impl IntoVi
     };
     let lines = wrap(question, 14, 3);
     let line_count = lines.len();
-    let label_x = cx - GW_HALF - 6.0;
+    let (label_x, anchor) = if vertical { (cx + GW_HALF + 6.0, "start") } else { (cx - GW_HALF - 6.0, "end") };
     let label_bottom = cy - 8.0;
     view! {
         <g>
@@ -857,7 +1028,7 @@ fn gateway_view(cx: f64, cy: f64, question: &str, parallel: bool) -> impl IntoVi
                 class="fill-warning/20 stroke-warning"
             />
             <path d=symbol stroke-width=if parallel { "3" } else { "2" } class="stroke-base-content"/>
-            <text text-anchor="end" font-size="10" font-style="italic" class="fill-base-content/80">
+            <text text-anchor=anchor font-size="10" font-style="italic" class="fill-base-content/80">
                 {lines
                     .into_iter()
                     .enumerate()
@@ -870,32 +1041,28 @@ fn gateway_view(cx: f64, cy: f64, question: &str, parallel: bool) -> impl IntoVi
     }
 }
 
-/// Input oder Output als Datenobjekt (Blatt mit Eselsohr) über bzw. unter der Aufgabe, verbunden
-/// durch eine gepunktete Datenassoziation.
+const DATA_W: f64 = 14.0;
+const DATA_H: f64 = 18.0;
+
+/// Input oder Output als Datenobjekt (Blatt mit Eselsohr, linke obere Ecke `x`, `y`), verbunden
+/// durch eine gepunktete Datenassoziation `link` mit der Aufgabe.
 #[component]
-fn DataObject(text: String, x: f64, y: f64, above: bool) -> impl IntoView {
+fn DataObject(text: String, x: f64, y: f64, link: String, input: bool, label_max: usize) -> impl IntoView {
     (!text.is_empty()).then(|| {
-        let (w, h, fold) = (14.0, 18.0, 5.0);
-        let ox = x + 6.0;
+        let fold = 5.0;
         let page = format!(
-            "M {ox} {y} h {} l {fold} {fold} v {} h -{w} z M {} {y} v {fold} h {fold}",
-            w - fold,
-            h - fold,
-            ox + w - fold
+            "M {x} {y} h {} l {fold} {fold} v {} h -{DATA_W} z M {} {y} v {fold} h {fold}",
+            DATA_W - fold,
+            DATA_H - fold,
+            x + DATA_W - fold
         );
-        // Assoziation vom Datenobjekt zur Aufgabe (Input) bzw. von der Aufgabe zum Datenobjekt (Output).
-        let link = if above {
-            format!("M {} {} V {}", ox + w / 2.0, y + h, y + h + 12.0)
-        } else {
-            format!("M {} {} V {y}", ox + w / 2.0, y - 8.0)
-        };
         view! {
             <g>
-                <title>{format!("{}: {text}", if above { "Input" } else { "Output" })}</title>
+                <title>{format!("{}: {text}", if input { "Input" } else { "Output" })}</title>
                 <path d=link fill="none" stroke-width="1" stroke-dasharray="2 2" class="stroke-base-content/60"/>
                 <path d=page stroke-width="1" class="fill-base-100 stroke-base-content/70"/>
-                <text x=ox + w + 5.0 y=y + h / 2.0 + 3.0 font-size="10" class="fill-base-content/70">
-                    {truncate(&text, 20)}
+                <text x=x + DATA_W + 5.0 y=y + DATA_H / 2.0 + 3.0 font-size="10" class="fill-base-content/70">
+                    {truncate(&text, label_max)}
                 </text>
             </g>
         }
