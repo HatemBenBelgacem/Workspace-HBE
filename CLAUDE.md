@@ -77,6 +77,8 @@ Weitere Dateien:
   Rust ruft die Funktionen unter `window.hbeBpmn` über `src/components/bpmn/components/editor_js.rs` auf.
   Deutsche Texte für Editor und Simulation stehen in `GERMAN` in `bpmn-editor.js`. Diagramme werden als
   BPMN-2.0-XML in `bpmn_diagrams.xml` gespeichert.
+  Die Rasterpunkte im Hintergrund zeichnet das eigene Modul `Grid` in `bpmn-editor.js` (10-px-Abstand wie das
+  Fangraster von bpmn-js); ob sie sichtbar sind, merkt sich der Browser in `localStorage`.
 - `migrations/` – SQL-Migrationen, fortlaufend nummeriert (`0006_….sql`)
 
 ## Konventionen

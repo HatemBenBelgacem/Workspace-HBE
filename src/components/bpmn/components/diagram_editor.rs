@@ -49,6 +49,8 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     // Token-Simulation aktiv? Dann ist das Modell gesperrt.
     let simulating = RwSignal::new(false);
+    // Rasterpunkte sichtbar? Die Wahl merkt sich der Browser; auf dem Server immer sichtbar.
+    let grid = RwSignal::new(true);
 
     let save = ServerAction::<SaveDiagramXml>::new();
     // Der gespeicherte Stand; Änderungen während des Speicherns bleiben ungespeichert markiert.
@@ -105,6 +107,7 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
     {
         use wasm_bindgen::prelude::*;
         let initial = xml.get_untracked();
+        Effect::new(move || grid.set(editor_js::grid_visible()));
         Effect::new(move || {
             let Some(el) = canvas.get() else { return };
             let on_change = Closure::<dyn FnMut(String)>::new(move |content: String| {
@@ -203,6 +206,14 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
                     </button>
                     <button class="btn btn-sm join-item" title="Vergrössern" on:click=move |_| editor_js::zoom(1)>"+"</button>
                 </div>
+                <button
+                    class="btn btn-sm"
+                    class:btn-active=move || grid.get()
+                    title="Rasterpunkte ein- oder ausblenden. Elemente rasten unabhängig davon im 10-px-Raster ein."
+                    on:click=move |_| grid.set(editor_js::toggle_grid())
+                >
+                    {move || if grid.get() { "⠿ Raster an" } else { "⠿ Raster aus" }}
+                </button>
                 <div class="join">
                     <button class="btn btn-sm join-item" title="BPMN-2.0-Datei (.bpmn) laden" disabled=move || simulating.get() on:click=move |_| editor_js::import_file()>
                         "Importieren"
