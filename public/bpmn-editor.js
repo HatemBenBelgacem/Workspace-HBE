@@ -165,6 +165,95 @@
     });
   }
 
+  // Rasterpunkte im Hintergrund der Zeichenfläche. Der Abstand entspricht dem Fangraster von
+  // bpmn-js (10 px), damit Elemente genau auf den Punkten einrasten. Bei kleinem Zoom wird der
+  // Abstand verdoppelt, damit die Punkte nicht zu einer grauen Fläche verschmelzen.
+  // Die Ebene liegt ausserhalb der Diagrammebene und erscheint deshalb nicht im SVG-Export.
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var GRID_SPACING = 10;
+  var GRID_MIN_SCREEN_SPACING = 8;
+  var GRID_STORAGE_KEY = "hbe.bpmn.raster";
+  var gridCounter = 0;
+
+  function gridPreference() {
+    try {
+      return window.localStorage.getItem(GRID_STORAGE_KEY) !== "aus";
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function storeGridPreference(visible) {
+    try {
+      window.localStorage.setItem(GRID_STORAGE_KEY, visible ? "an" : "aus");
+    } catch (_) {
+      // Ohne Speicher bleibt die Einstellung nur bis zum Neuladen erhalten.
+    }
+  }
+
+  function svg(name, attrs) {
+    var node = document.createElementNS(SVG_NS, name);
+    Object.keys(attrs).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+    return node;
+  }
+
+  function Grid(canvas, eventBus) {
+    var id = "hbe-raster-" + (++gridCounter);
+    var layer = canvas.getLayer("hbe-raster", -1000);
+    var dot = svg("circle", { cx: 0, cy: 0, r: 1, fill: "#b8c0cc" });
+    var pattern = svg("pattern", { id: id, patternUnits: "userSpaceOnUse" });
+    var defs = svg("defs", {});
+    var rect = svg("rect", { fill: "url(#" + id + ")", "pointer-events": "none" });
+    pattern.appendChild(dot);
+    defs.appendChild(pattern);
+    layer.appendChild(defs);
+    layer.appendChild(rect);
+
+    var visible = gridPreference();
+
+    function update(viewbox) {
+      if (!visible) return;
+      viewbox = viewbox || canvas.viewbox();
+      var scale = viewbox.scale || 1;
+      var spacing = GRID_SPACING;
+      while (spacing * scale < GRID_MIN_SCREEN_SPACING) spacing *= 2;
+      // Punkte bleiben auf dem Bildschirm etwa gleich gross, egal wie stark gezoomt ist.
+      dot.setAttribute("r", String(Math.min(1.2 / scale, spacing / 4)));
+      pattern.setAttribute("width", spacing);
+      pattern.setAttribute("height", spacing);
+      // Das Rechteck deckt den sichtbaren Ausschnitt ab, auf das Raster ausgerichtet.
+      var x = Math.floor(viewbox.x / spacing) * spacing - spacing;
+      var y = Math.floor(viewbox.y / spacing) * spacing - spacing;
+      rect.setAttribute("x", x);
+      rect.setAttribute("y", y);
+      rect.setAttribute("width", Math.ceil(viewbox.width / spacing) * spacing + 3 * spacing);
+      rect.setAttribute("height", Math.ceil(viewbox.height / spacing) * spacing + 3 * spacing);
+    }
+
+    function apply() {
+      layer.style.display = visible ? "" : "none";
+      update();
+    }
+
+    eventBus.on("canvas.viewbox.changed", function (event) { update(event.viewbox); });
+    eventBus.on("canvas.resized", function () { update(); });
+    eventBus.on("import.done", function () { update(); });
+
+    this.isVisible = function () { return visible; };
+    this.toggle = function (value) {
+      visible = typeof value === "boolean" ? value : !visible;
+      storeGridPreference(visible);
+      apply();
+      return visible;
+    };
+
+    apply();
+  }
+
+  Grid.$inject = ["canvas", "eventBus"];
+
+  var GridModule = { __init__: ["hbeGrid"], hbeGrid: ["type", Grid] };
+
   var loading = null;
 
   function loadLibrary() {
@@ -262,7 +351,7 @@
           if (current !== editor) return;
           editor.modeler = new window.BpmnJS({
             container: container,
-            additionalModules: [window.BpmnTokenSimulation, { translate: ["value", translate] }],
+            additionalModules: [window.BpmnTokenSimulation, GridModule, { translate: ["value", translate] }],
           });
           editor.modeler.on("tokenSimulation.toggleMode", function (event) {
             editor.simulating = !!event.active;
@@ -302,6 +391,20 @@
     // ein Klick auf das Play-Symbol am Startereignis schickt einen Token durch den Prozess.
     toggleSimulation: function () {
       if (current && current.modeler) current.modeler.get("toggleMode").toggleMode();
+    },
+
+    // Blendet die Rasterpunkte ein oder aus und merkt sich die Wahl im Browser.
+    // Gibt zurück, ob das Raster jetzt sichtbar ist.
+    toggleGrid: function () {
+      if (current && current.modeler) return current.modeler.get("hbeGrid").toggle();
+      var visible = !gridPreference();
+      storeGridPreference(visible);
+      return visible;
+    },
+
+    // Ob das Raster sichtbar ist (gespeicherte Wahl, Standard: sichtbar).
+    gridVisible: function () {
+      return gridPreference();
     },
 
     zoom: function (step) {
