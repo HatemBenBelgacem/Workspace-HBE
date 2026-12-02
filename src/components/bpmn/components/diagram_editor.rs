@@ -220,7 +220,8 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
                             "Simulation: ▶ am Startereignis schickt einen Token los. An exklusiven Gateways den Fluss wählen, \
                              an Zwischenereignissen auslösen. Das Modell ist währenddessen gesperrt."
                         } else {
-                            "Elemente aus der Palette links ziehen, Doppelklick zum Beschriften, Schraubenschlüssel ändert den Typ."
+                            "Elemente aus der Palette links ziehen, Doppelklick zum Beschriften, Schraubenschlüssel ändert den Typ. \
+                             Pools gibt es horizontal und vertikal; das Pool-Symbol am Pool wechselt die Ausrichtung."
                         }
                     }}
                 </span>

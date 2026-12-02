@@ -77,6 +77,9 @@ Weitere Dateien:
   Rust ruft die Funktionen unter `window.hbeBpmn` über `src/components/bpmn/components/editor_js.rs` auf.
   Deutsche Texte für Editor und Simulation stehen in `GERMAN` in `bpmn-editor.js`. Diagramme werden als
   BPMN-2.0-XML in `bpmn_diagrams.xml` gespeichert.
+  Pools und Bahnen (Swimlanes) gibt es horizontal und vertikal (`isHorizontal` im BPMN-DI): Die Palette hat einen
+  zusätzlichen Eintrag für vertikale Pools, das Kontextmenü eines Pools wechselt die Ausrichtung
+  (Modul `OrientationModule` in `bpmn-editor.js`, Befehl `hbe.participant.toggleOrientation`, rückgängig machbar).
 - `migrations/` – SQL-Migrationen, fortlaufend nummeriert (`0006_….sql`)
 
 ## Konventionen
