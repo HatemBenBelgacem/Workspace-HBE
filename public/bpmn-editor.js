@@ -22,7 +22,7 @@
     "Create data object reference": "Datenobjekt anlegen",
     "Create data store reference": "Datenspeicher anlegen",
     "Create expanded sub-process": "Aufgeklappten Teilprozess anlegen",
-    "Create pool/participant": "Pool/Teilnehmer anlegen",
+    "Create pool/participant": "Pool/Teilnehmer anlegen (horizontal)",
     "Create group": "Gruppe anlegen",
     "Append end event": "Endereignis anhängen",
     "Append gateway": "Gateway anhängen",
@@ -35,8 +35,8 @@
     "Append signal intermediate catch event": "Signal-Zwischenereignis anhängen",
     "Append compensation activity": "Kompensationsaktivität anhängen",
     "Add text annotation": "Textanmerkung hinzufügen",
-    "Add lane above": "Bahn oberhalb hinzufügen",
-    "Add lane below": "Bahn unterhalb hinzufügen",
+    "Add lane above": "Bahn davor hinzufügen (oben bzw. links)",
+    "Add lane below": "Bahn danach hinzufügen (unten bzw. rechts)",
     "Divide into two lanes": "In zwei Bahnen teilen",
     "Divide into three lanes": "In drei Bahnen teilen",
     "Change element": "Element ändern",
@@ -165,9 +165,295 @@
     });
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Ausrichtung von Pools und Bahnen (Swimlanes)
+  //
+  // bpmn-js kann horizontale und vertikale Pools darstellen (Attribut `isHorizontal` im BPMN-DI),
+  // bietet in der Palette aber nur horizontale an. Dieses Modul ergänzt:
+  //  - einen Palette-Eintrag für vertikale Pools,
+  //  - einen Eintrag im Kontextmenü von Pool und Bahn, der die Ausrichtung umschaltet.
+  // Beim Umschalten wird der ganze Pool an seiner linken oberen Ecke gespiegelt (x und y vertauscht):
+  // Bahnen liegen danach neben- statt untereinander, der Ablauf geht von oben nach unten statt von
+  // links nach rechts. Die Umschaltung ist ein Befehl im Verlauf und lässt sich rückgängig machen.
+  // ---------------------------------------------------------------------------------------------
+
+  var TOGGLE_COMMAND = "hbe.participant.toggleOrientation";
+
+  function isType(element, type) {
+    var bo = element && element.businessObject;
+    return !!(bo && bo.$instanceOf && bo.$instanceOf(type));
+  }
+
+  function isHorizontal(element) {
+    var di = element && element.di;
+    return !di || di.isHorizontal === undefined || di.isHorizontal === null ? true : !!di.isHorizontal;
+  }
+
+  function isLabel(element) {
+    return !!(element && element.labelTarget);
+  }
+
+  function isConnection(element) {
+    return !!(element && element.waypoints);
+  }
+
+  function participantOf(element) {
+    var e = element;
+    while (e && !isType(e, "bpmn:Participant")) e = e.parent;
+    return e || null;
+  }
+
+  // Elemente, deren Rahmen mitgespiegelt wird (Breite und Höhe tauschen).
+  function isContainer(element) {
+    if (isType(element, "bpmn:Participant") || isType(element, "bpmn:Lane") || isType(element, "bpmn:Group")) return true;
+    return isType(element, "bpmn:SubProcess") && element.di && element.di.isExpanded === true;
+  }
+
+  // Alle Elemente im Pool (rekursiv), inklusive Beschriftungen.
+  function collect(participant) {
+    var seen = new Set();
+    var list = [];
+    function add(e) {
+      if (!e || seen.has(e)) return;
+      seen.add(e);
+      list.push(e);
+      (e.labels || []).forEach(add);
+      (e.children || []).forEach(add);
+      (e.attachers || []).forEach(add);
+    }
+    add(participant);
+    return list;
+  }
+
+  function bounds(e) {
+    return { x: e.x, y: e.y, width: e.width, height: e.height };
+  }
+
+  function center(b) {
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  }
+
+  function OrientationHandler(bpmnFactory, modeling) {
+    this._bpmnFactory = bpmnFactory;
+    this._modeling = modeling;
+  }
+  OrientationHandler.$inject = ["bpmnFactory", "modeling"];
+
+  OrientationHandler.prototype._setShapeBounds = function (shape, b) {
+    shape.x = b.x;
+    shape.y = b.y;
+    shape.width = b.width;
+    shape.height = b.height;
+    var di = shape.di;
+    if (!di) return;
+    var target = di;
+    if (isLabel(shape)) {
+      if (!di.label) di.label = this._bpmnFactory.create("bpmndi:BPMNLabel");
+      target = di.label;
+    }
+    if (!target.bounds) target.bounds = this._bpmnFactory.create("dc:Bounds");
+    target.bounds.set("x", b.x);
+    target.bounds.set("y", b.y);
+    target.bounds.set("width", b.width);
+    target.bounds.set("height", b.height);
+  };
+
+  OrientationHandler.prototype._setWaypoints = function (connection, waypoints) {
+    connection.waypoints = waypoints;
+    if (connection.di) connection.di.set("waypoint", this._bpmnFactory.createDiWaypoints(waypoints));
+  };
+
+  OrientationHandler.prototype._apply = function (state) {
+    var self = this;
+    state.shapes.forEach(function (s) { self._setShapeBounds(s.element, s.bounds); });
+    state.connections.forEach(function (c) { self._setWaypoints(c.element, c.waypoints); });
+    state.orientation.forEach(function (o) { o.element.di.set("isHorizontal", o.horizontal); });
+  };
+
+  OrientationHandler.prototype.execute = function (context) {
+    var participant = context.participant;
+    var elements = collect(participant);
+    var ox = participant.x;
+    var oy = participant.y;
+    function transpose(p) { return { x: ox + (p.y - oy), y: oy + (p.x - ox) }; }
+
+    var oldState = { shapes: [], connections: [], orientation: [] };
+    var newState = { shapes: [], connections: [], orientation: [] };
+    var newBounds = new Map();
+
+    function moveTo(e, c) {
+      return { x: c.x - e.width / 2, y: c.y - e.height / 2, width: e.width, height: e.height };
+    }
+
+    // 1. Behälter und gewöhnliche Elemente (ohne Randereignisse und Beschriftungen)
+    elements.forEach(function (e) {
+      if (isConnection(e) || isLabel(e) || e.host) return;
+      var b;
+      if (isContainer(e)) {
+        var p = transpose(e);
+        b = { x: p.x, y: p.y, width: e.height, height: e.width };
+      } else {
+        b = moveTo(e, transpose(center(e)));
+      }
+      newBounds.set(e, b);
+    });
+
+    // 2. Randereignisse bleiben auf derselben (gespiegelten) Seite ihres Wirts.
+    elements.forEach(function (e) {
+      if (!e.host || isLabel(e)) return;
+      var host = e.host;
+      var nb = newBounds.get(host) || bounds(host);
+      var hc = center(host);
+      var c = center(e);
+      var hw = host.width / 2, hh = host.height / 2;
+      var nc = center(nb);
+      var dx = c.x - hc.x, dy = c.y - hc.y;
+      newBounds.set(e, moveTo(e, { x: nc.x + (dy / hh) * (nb.width / 2), y: nc.y + (dx / hw) * (nb.height / 2) }));
+    });
+
+    // 3. Beschriftungen wandern mit ihrem Element mit.
+    elements.forEach(function (e) {
+      if (!isLabel(e)) return;
+      var target = e.labelTarget;
+      var delta;
+      if (isConnection(target)) {
+        var mid = center(e);
+        var t = transpose(mid);
+        delta = { x: t.x - mid.x, y: t.y - mid.y };
+      } else {
+        var oldC = center(target);
+        var newC = center(newBounds.get(target) || bounds(target));
+        delta = { x: newC.x - oldC.x, y: newC.y - oldC.y };
+      }
+      newBounds.set(e, { x: e.x + delta.x, y: e.y + delta.y, width: e.width, height: e.height });
+    });
+
+    newBounds.forEach(function (b, e) {
+      oldState.shapes.push({ element: e, bounds: bounds(e) });
+      newState.shapes.push({ element: e, bounds: b });
+    });
+
+    elements.forEach(function (e) {
+      if (!isConnection(e)) return;
+      oldState.connections.push({ element: e, waypoints: e.waypoints });
+      newState.connections.push({
+        element: e,
+        waypoints: e.waypoints.map(function (p) {
+          var t = transpose(p);
+          if (p.original) t.original = transpose(p.original);
+          return t;
+        }),
+      });
+    });
+
+    var horizontal = isHorizontal(participant);
+    elements.forEach(function (e) {
+      if (!isType(e, "bpmn:Participant") && !isType(e, "bpmn:Lane")) return;
+      if (isLabel(e) || !e.di) return;
+      oldState.orientation.push({ element: e, horizontal: e.di.isHorizontal });
+      newState.orientation.push({ element: e, horizontal: !horizontal });
+    });
+
+    context.oldState = oldState;
+    context.elements = elements;
+    this._apply(newState);
+    return elements;
+  };
+
+  OrientationHandler.prototype.revert = function (context) {
+    this._apply(context.oldState);
+    return context.elements;
+  };
+
+  // Verbindungen neu führen, damit sie zur neuen Ausrichtung passen
+  // (auch Nachrichtenflüsse von und zu anderen Pools).
+  OrientationHandler.prototype.postExecute = function (context) {
+    var modeling = this._modeling;
+    var inside = new Set(context.elements);
+    var connections = new Set();
+    context.elements.forEach(function (e) {
+      if (isConnection(e)) connections.add(e);
+      (e.incoming || []).concat(e.outgoing || []).forEach(function (c) {
+        if (!inside.has(c)) connections.add(c);
+      });
+    });
+    function dock(element, point) {
+      // Ende am gespiegelten Element: in der Mitte andocken; Ende ausserhalb: Andockpunkt behalten.
+      if (inside.has(element) || !point) return center(element);
+      return point.original || { x: point.x, y: point.y };
+    }
+    connections.forEach(function (c) {
+      if (!c.source || !c.target) return;
+      if (inside.has(c)) {
+        modeling.layoutConnection(c);
+      } else {
+        modeling.layoutConnection(c, {
+          connectionStart: dock(c.source, c.waypoints[0]),
+          connectionEnd: dock(c.target, c.waypoints[c.waypoints.length - 1]),
+        });
+      }
+    });
+  };
+
+  function OrientationTools(commandStack, contextPad, palette, create, elementFactory, translate) {
+    commandStack.registerHandler(TOGGLE_COMMAND, OrientationHandler);
+
+    contextPad.registerProvider(this);
+    palette.registerProvider(this);
+
+    this.getContextPadEntries = function (element) {
+      var participant = participantOf(element);
+      if (!participant || isLabel(element)) return {};
+      if (!isType(element, "bpmn:Participant") && !isType(element, "bpmn:Lane")) return {};
+      var horizontal = isHorizontal(participant);
+      return {
+        "hbe-toggle-orientation": {
+          group: "edit",
+          className: "bpmn-icon-participant" + (horizontal ? " hbe-icon-vertical" : ""),
+          title: horizontal ? "Pool vertikal ausrichten" : "Pool horizontal ausrichten",
+          action: {
+            click: function () {
+              commandStack.execute(TOGGLE_COMMAND, { participant: participant });
+            },
+          },
+        },
+      };
+    };
+
+    this.getPaletteEntries = function () {
+      function start(event) {
+        create.start(event, elementFactory.createParticipantShape({ isExpanded: true, isHorizontal: false }));
+      }
+      return {
+        "hbe-create-vertical-participant": {
+          group: "collaboration",
+          className: "bpmn-icon-participant hbe-icon-vertical",
+          title: translate("Pool/Teilnehmer anlegen (vertikal)"),
+          action: { dragstart: start, click: start },
+        },
+      };
+    };
+  }
+  OrientationTools.$inject = ["commandStack", "contextPad", "palette", "create", "elementFactory", "translate"];
+
+  var OrientationModule = {
+    __init__: ["hbeOrientationTools"],
+    hbeOrientationTools: ["type", OrientationTools],
+  };
+
+  // Symbol für vertikale Pools: das Pool-Symbol um 90° gedreht.
+  function addStyles() {
+    if (document.getElementById("hbe-bpmn-styles")) return;
+    var style = document.createElement("style");
+    style.id = "hbe-bpmn-styles";
+    style.textContent = ".hbe-icon-vertical::before { display: inline-block; transform: rotate(90deg); }";
+    document.head.appendChild(style);
+  }
+
   var loading = null;
 
   function loadLibrary() {
+    addStyles();
     if (window.BpmnJS) return Promise.resolve();
     if (loading) return loading;
     var link = document.createElement("link");
@@ -262,7 +548,7 @@
           if (current !== editor) return;
           editor.modeler = new window.BpmnJS({
             container: container,
-            additionalModules: [window.BpmnTokenSimulation, { translate: ["value", translate] }],
+            additionalModules: [window.BpmnTokenSimulation, OrientationModule, { translate: ["value", translate] }],
           });
           editor.modeler.on("tokenSimulation.toggleMode", function (event) {
             editor.simulating = !!event.active;
