@@ -82,6 +82,11 @@ Weitere Dateien:
   (Modul `OrientationModule` in `bpmn-editor.js`, Befehl `hbe.participant.toggleOrientation`, rückgängig machbar).
   Die Rasterpunkte im Hintergrund zeichnet das eigene Modul `Grid` in `bpmn-editor.js` (10-px-Abstand wie das
   Fangraster von bpmn-js); ob sie sichtbar sind, merkt sich der Browser in `localStorage`.
+- `public/diagramm-bild.js` und `src/components/diagramm_bild.rs` – Komponente `BildAktionen`: kopiert ein Diagramm
+  als PNG in die Zwischenablage oder lädt es als PNG/JPG herunter (BPMN-Editor, ER-Diagramm, Prozessmodell).
+  Inline-SVGs bekommen vor dem Umwandeln die berechneten Stile fest eingetragen, weil Tailwind-Klassen im Bild
+  fehlen würden. Der BPMN-Editor liefert sein SVG über `hbeBildQuelle` an der Zeichenfläche. Neue Diagramme
+  sollen `BildAktionen` ebenfalls anbieten.
 - `migrations/` – SQL-Migrationen, fortlaufend nummeriert (`0006_….sql`)
 
 ## Konventionen

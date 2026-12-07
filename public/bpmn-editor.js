@@ -632,6 +632,11 @@
         dirty: false, simulating: false,
       };
       current = editor;
+      // Quelle für "Bild kopieren" und den PNG/JPG-Export (public/diagramm-bild.js).
+      container.hbeBildQuelle = function () {
+        if (current !== editor || !editor.modeler) return Promise.reject(new Error("Der Editor ist noch nicht bereit."));
+        return editor.modeler.saveSVG().then(function (result) { return result.svg; });
+      };
       loadLibrary()
         .then(function () {
           if (current !== editor) return;
