@@ -27,6 +27,10 @@ mod browser {
         pub fn redo();
         #[wasm_bindgen(js_namespace = hbeBpmn, js_name = toggleSimulation)]
         pub fn toggle_simulation();
+        #[wasm_bindgen(js_namespace = hbeBpmn, js_name = toggleGrid)]
+        pub fn toggle_grid() -> bool;
+        #[wasm_bindgen(js_namespace = hbeBpmn, js_name = gridVisible)]
+        pub fn grid_visible() -> bool;
         #[wasm_bindgen(js_namespace = hbeBpmn, js_name = zoom)]
         pub fn zoom(step: i32);
         #[wasm_bindgen(js_namespace = hbeBpmn, js_name = importFile)]
@@ -48,6 +52,9 @@ mod server {
     pub fn undo() {}
     pub fn redo() {}
     pub fn toggle_simulation() {}
+    pub fn toggle_grid() -> bool {
+        true
+    }
     pub fn zoom(_step: i32) {}
     pub fn import_file() {}
     pub fn export_xml(_name: &str) {}

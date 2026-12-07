@@ -80,6 +80,8 @@ Weitere Dateien:
   Pools und Bahnen (Swimlanes) gibt es horizontal und vertikal (`isHorizontal` im BPMN-DI): Die Palette hat einen
   zusätzlichen Eintrag für vertikale Pools, das Kontextmenü eines Pools wechselt die Ausrichtung
   (Modul `OrientationModule` in `bpmn-editor.js`, Befehl `hbe.participant.toggleOrientation`, rückgängig machbar).
+  Die Rasterpunkte im Hintergrund zeichnet das eigene Modul `Grid` in `bpmn-editor.js` (10-px-Abstand wie das
+  Fangraster von bpmn-js); ob sie sichtbar sind, merkt sich der Browser in `localStorage`.
 - `migrations/` – SQL-Migrationen, fortlaufend nummeriert (`0006_….sql`)
 
 ## Konventionen
