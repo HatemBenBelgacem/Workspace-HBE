@@ -34,7 +34,7 @@
     "Append conditional intermediate catch event": "Bedingungs-Zwischenereignis anhängen",
     "Append signal intermediate catch event": "Signal-Zwischenereignis anhängen",
     "Append compensation activity": "Kompensationsaktivität anhängen",
-    "Add text annotation": "Textanmerkung hinzufügen",
+    "Add text annotation": "Kommentar als Textanmerkung anhängen",
     "Add lane above": "Bahn davor hinzufügen (oben bzw. links)",
     "Add lane below": "Bahn danach hinzufügen (unten bzw. rechts)",
     "Divide into two lanes": "In zwei Bahnen teilen",
@@ -111,6 +111,15 @@
     "Sub-processes": "Teilprozesse",
     "Data objects": "Datenobjekte",
     "Participants": "Teilnehmer",
+    // Bezeichnungen im Kommentar-Fenster für Elemente ohne Namen
+    "Participant": "Pool",
+    "Lane": "Bahn",
+    "Group": "Gruppe",
+    "Sub process": "Teilprozess",
+    "Message flow": "Nachrichtenfluss",
+    "Association": "Assoziation",
+    "Intermediate catch event": "Eintretendes Zwischenereignis",
+    "Boundary event": "Randereignis",
     // Token-Simulation
     "Token Simulation": "Token-Simulation",
     "Play Simulation": "Simulation fortsetzen",
@@ -441,12 +450,148 @@
     hbeOrientationTools: ["type", OrientationTools],
   };
 
-  // Symbol für vertikale Pools: das Pool-Symbol um 90° gedreht.
+  // ---------------------------------------------------------------------------------------------
+  // Kommentare
+  //
+  // Zwei Arten:
+  //  - Textanmerkung (bpmn:TextAnnotation): sichtbarer Kommentar im Diagramm, über die Palette oder
+  //    das Kontextmenü eines Elements (dann mit Assoziation verbunden). Erscheint auch im Bild-Export.
+  //  - Hinterlegter Kommentar an einem Element: steht im Element als <bpmn:documentation> und wird
+  //    mit einem Sprechblasen-Symbol am Element angezeigt. Bearbeitet wird er im Modalfenster der
+  //    Leptos-Seite (Kontextmenü-Eintrag oder Klick auf das Symbol). Rückgängig machbar.
+  // ---------------------------------------------------------------------------------------------
+
+  var COMMENT_OVERLAY = "hbe-kommentar";
+
+  function commentOf(element) {
+    var bo = element && element.businessObject;
+    var docs = (bo && bo.documentation) || [];
+    return docs.length && docs[0].text ? String(docs[0].text) : "";
+  }
+
+  function canComment(element) {
+    if (!element || isLabel(element) || !element.businessObject || !element.parent) return false;
+    return !isType(element, "bpmn:TextAnnotation") && !isType(element, "bpmn:Process") && !isType(element, "bpmn:Collaboration");
+  }
+
+  function elementLabel(element) {
+    var bo = element.businessObject;
+    var name = bo && bo.name ? String(bo.name).trim() : "";
+    if (name) return name;
+    var type = (bo && bo.$type ? bo.$type : element.type || "").replace(/^bpmn:/, "");
+    return translate(type.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^(.)(.*)$/, function (_, a, b) {
+      return a + b.toLowerCase();
+    }));
+  }
+
+  function Comments(eventBus, overlays, elementRegistry, contextPad, palette, create, elementFactory, modeling, bpmnFactory) {
+    var self = this;
+    // Wird von hbeBpmn.mount gesetzt: Öffnet das Modalfenster (id, Bezeichnung, Text).
+    this.onEdit = null;
+    this.readOnly = false;
+
+    function open(element) {
+      if (self.readOnly || !self.onEdit) return;
+      self.onEdit(element.id, elementLabel(element), commentOf(element));
+    }
+
+    function render(element) {
+      overlays.remove({ element: element, type: COMMENT_OVERLAY });
+      var text = canComment(element) ? commentOf(element) : "";
+      if (!text) return;
+      var badge = document.createElement("div");
+      badge.className = "hbe-kommentar-badge";
+      badge.textContent = "\uD83D\uDCAC"; // Sprechblase
+      badge.title = text;
+      badge.addEventListener("click", function (event) {
+        event.stopPropagation();
+        open(element);
+      });
+      overlays.add(element, COMMENT_OVERLAY, { position: { top: -10, right: 8 }, html: badge });
+    }
+
+    function renderAll() {
+      overlays.remove({ type: COMMENT_OVERLAY });
+      elementRegistry.getAll().forEach(render);
+    }
+
+    eventBus.on("import.done", renderAll);
+    eventBus.on("elements.changed", function (event) {
+      event.elements.forEach(function (element) {
+        // Gelöschte Elemente sind nicht mehr registriert; ihre Symbole entfernt bpmn-js selbst.
+        if (elementRegistry.get(element.id)) render(element);
+      });
+    });
+
+    this.open = function (id) {
+      var element = elementRegistry.get(id);
+      if (element) open(element);
+    };
+
+    // Setzt den Kommentar (leerer Text löscht ihn). Weitere Dokumentationseinträge bleiben erhalten.
+    this.set = function (id, text) {
+      var element = elementRegistry.get(id);
+      if (!element || self.readOnly) return;
+      text = (text || "").trim();
+      if (text === commentOf(element)) return;
+      var bo = element.businessObject;
+      var docs = (bo.documentation || []).slice();
+      if (text) {
+        var doc = bpmnFactory.create("bpmn:Documentation", { text: text });
+        if (docs.length) docs[0] = doc; else docs.push(doc);
+      } else if (docs.length) {
+        docs.shift();
+      }
+      modeling.updateModdleProperties(element, bo, { documentation: docs });
+    };
+
+    contextPad.registerProvider(this);
+    palette.registerProvider(this);
+
+    this.getContextPadEntries = function (element) {
+      if (!canComment(element)) return {};
+      return {
+        "hbe-kommentar": {
+          group: "edit",
+          className: "hbe-icon-kommentar",
+          title: commentOf(element) ? "Kommentar bearbeiten" : "Kommentar hinterlegen",
+          action: { click: function () { open(element); } },
+        },
+      };
+    };
+
+    this.getPaletteEntries = function () {
+      function start(event) {
+        create.start(event, elementFactory.createShape({ type: "bpmn:TextAnnotation" }));
+      }
+      return {
+        "hbe-create-text-annotation": {
+          group: "artifact",
+          className: "bpmn-icon-text-annotation",
+          title: "Kommentar (Textanmerkung) anlegen",
+          action: { dragstart: start, click: start },
+        },
+      };
+    };
+  }
+  Comments.$inject = [
+    "eventBus", "overlays", "elementRegistry", "contextPad", "palette", "create", "elementFactory", "modeling", "bpmnFactory",
+  ];
+
+  var CommentModule = { __init__: ["hbeComments"], hbeComments: ["type", Comments] };
+
+  // Symbol für vertikale Pools: das Pool-Symbol um 90° gedreht. Dazu die Kommentar-Symbole.
   function addStyles() {
     if (document.getElementById("hbe-bpmn-styles")) return;
     var style = document.createElement("style");
     style.id = "hbe-bpmn-styles";
-    style.textContent = ".hbe-icon-vertical::before { display: inline-block; transform: rotate(90deg); }";
+    style.textContent = [
+      ".hbe-icon-vertical::before { display: inline-block; transform: rotate(90deg); }",
+      ".hbe-icon-kommentar::before { content: '\\1F4AC'; font-size: 15px; line-height: 22px; }",
+      ".hbe-kommentar-badge { cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 3px;",
+      "  background: #fff8c5; border: 1px solid #d4a72c; border-radius: 6px; box-shadow: 0 1px 2px rgba(0,0,0,.2); }",
+      ".hbe-kommentar-badge:hover { background: #fff1a8; }",
+    ].join("\n");
     document.head.appendChild(style);
   }
 
@@ -624,8 +769,9 @@
   window.hbeBpmn = {
     // Erstellt den Editor im Element `container` und lädt das XML.
     // onChange(xml) bei jeder Änderung, onSave() bei Strg+S, onError(text) bei Problemen,
-    // onSimulation(aktiv) beim Ein- und Ausschalten der Token-Simulation.
-    mount: function (container, xml, onChange, onSave, onError, onSimulation) {
+    // onSimulation(aktiv) beim Ein- und Ausschalten der Token-Simulation,
+    // onComment(id, bezeichnung, text) zum Bearbeiten des hinterlegten Kommentars eines Elements.
+    mount: function (container, xml, onChange, onSave, onError, onSimulation, onComment) {
       this.destroy();
       var editor = {
         modeler: null, onChange: onChange, onSave: onSave, onError: onError, onSimulation: onSimulation,
@@ -642,10 +788,13 @@
           if (current !== editor) return;
           editor.modeler = new window.BpmnJS({
             container: container,
-            additionalModules: [window.BpmnTokenSimulation, OrientationModule, GridModule, { translate: ["value", translate] }],
+            additionalModules: [window.BpmnTokenSimulation, OrientationModule, GridModule, CommentModule, { translate: ["value", translate] }],
           });
+          var comments = editor.modeler.get("hbeComments");
+          comments.onEdit = onComment;
           editor.modeler.on("tokenSimulation.toggleMode", function (event) {
             editor.simulating = !!event.active;
+            comments.readOnly = editor.simulating;
             if (current === editor) editor.onSimulation(editor.simulating);
           });
           editor.modeler.on("commandStack.changed", function (event) {
@@ -696,6 +845,11 @@
     // Ob das Raster sichtbar ist (gespeicherte Wahl, Standard: sichtbar).
     gridVisible: function () {
       return gridPreference();
+    },
+
+    // Setzt den hinterlegten Kommentar eines Elements; ein leerer Text löscht ihn.
+    setComment: function (id, text) {
+      if (current && current.modeler && !current.simulating) current.modeler.get("hbeComments").set(id, text);
     },
 
     zoom: function (step) {
