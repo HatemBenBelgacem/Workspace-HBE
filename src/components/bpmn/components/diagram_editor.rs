@@ -4,6 +4,7 @@ use leptos_router::{components::A, hooks::use_params_map};
 use super::editor_js;
 use crate::backend::bpmn::model::BpmnDiagramContent;
 use crate::backend::bpmn::server_fns::{SaveDiagramXml, UpdateDiagram, get_diagram};
+use crate::components::diagramm_bild::BildAktionen;
 use crate::components::modal::FormModal;
 
 /// Seite mit dem grafischen BPMN-2.0-Editor für ein Diagramm.
@@ -225,6 +226,7 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
                         "Export .svg"
                     </button>
                 </div>
+                <BildAktionen ziel=canvas name/>
                 <span class="text-sm text-base-content/60">
                     {move || {
                         if simulating.get() {

@@ -30,6 +30,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <MetaTags/>
                 // Brücke zum BPMN-Editor; lädt die Bibliothek erst, wenn ein Diagramm geöffnet wird.
                 <script src="/bpmn-editor.js"></script>
+                // Diagramme als PNG/JPG kopieren oder herunterladen.
+                <script src="/diagramm-bild.js"></script>
             </head>
             <body>
                 <App/>

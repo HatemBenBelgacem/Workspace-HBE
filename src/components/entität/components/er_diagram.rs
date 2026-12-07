@@ -1,6 +1,7 @@
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
 use leptos_router::hooks::use_navigate;
 
+use crate::components::diagramm_bild::BildAktionen;
 use crate::backend::entitaet::model::{Entity, EntityColumn};
 
 const BOX_W: f64 = 240.0;
@@ -118,8 +119,11 @@ pub fn ErDiagram(entities: Vec<Entity>, columns: Vec<EntityColumn>) -> impl Into
 
     let boxes = placed.into_iter().map(entity_box).collect_view();
 
+    let diagram = NodeRef::<html::Div>::new();
+
     view! {
-        <div class="overflow-x-auto rounded-box border border-base-300 bg-base-200/40">
+        <BildAktionen ziel=diagram name="ER-Diagramm".to_string()/>
+        <div node_ref=diagram class="mt-2 overflow-x-auto rounded-box border border-base-300 bg-base-200/40">
             <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width=width

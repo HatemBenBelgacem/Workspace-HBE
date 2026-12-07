@@ -4,8 +4,9 @@
 //! Aufgabentyp und Wiederholung), Teilprozess oder Zwischenereignis gezeichnet, Verzweigungen als
 //! exklusives oder paralleles Gateway mit passender Zusammenführung.
 
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
 
+use crate::components::diagramm_bild::BildAktionen;
 use crate::backend::prozess::model::{ProcessStep, child_steps, has_branches};
 
 /// Breite der Pool-Beschriftung ganz links.
@@ -510,9 +511,12 @@ pub fn ProcessModel(name: String, steps: Vec<ProcessStep>) -> impl IntoView {
         if start_event.is_empty() { "Startereignis".to_string() } else { format!("Startereignis: {start_event}") };
     let pool_cx = POOL_W / 2.0;
     let pool_cy = height / 2.0;
+    let diagram = NodeRef::<html::Div>::new();
+    let file_name = format!("Prozessmodell {name}");
 
     view! {
-        <div class="overflow-x-auto rounded-box border border-base-300">
+        <BildAktionen ziel=diagram name=file_name/>
+        <div node_ref=diagram class="mt-2 overflow-x-auto rounded-box border border-base-300">
             <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width=width
