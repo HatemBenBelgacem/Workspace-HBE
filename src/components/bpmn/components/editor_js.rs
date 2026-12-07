@@ -16,6 +16,7 @@ mod browser {
             on_save: &JsValue,
             on_error: &JsValue,
             on_simulation: &JsValue,
+            on_comment: &JsValue,
         );
         #[wasm_bindgen(js_namespace = hbeBpmn, js_name = destroy)]
         pub fn destroy();
@@ -31,6 +32,8 @@ mod browser {
         pub fn toggle_grid() -> bool;
         #[wasm_bindgen(js_namespace = hbeBpmn, js_name = gridVisible)]
         pub fn grid_visible() -> bool;
+        #[wasm_bindgen(js_namespace = hbeBpmn, js_name = setComment)]
+        pub fn set_comment(id: &str, text: &str);
         #[wasm_bindgen(js_namespace = hbeBpmn, js_name = zoom)]
         pub fn zoom(step: i32);
         #[wasm_bindgen(js_namespace = hbeBpmn, js_name = importFile)]
@@ -55,6 +58,7 @@ mod server {
     pub fn toggle_grid() -> bool {
         true
     }
+    pub fn set_comment(_id: &str, _text: &str) {}
     pub fn zoom(_step: i32) {}
     pub fn import_file() {}
     pub fn export_xml(_name: &str) {}

@@ -102,6 +102,17 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
         }
     });
 
+    // Hinterlegter Kommentar eines Diagramm-Elements, im Modalfenster bearbeitet.
+    // Der Editor meldet das Element (id, Bezeichnung, bisheriger Text) über `on_comment`.
+    let comment_open = RwSignal::new(false);
+    let comment_id = RwSignal::new(String::new());
+    let comment_label = RwSignal::new(String::new());
+    let draft_comment = RwSignal::new(String::new());
+    let submit_comment = move || {
+        editor_js::set_comment(&comment_id.get_untracked(), &draft_comment.get_untracked());
+        comment_open.set(false);
+    };
+
     // Den Editor erst im Browser erzeugen, sobald die Zeichenfläche im Dokument ist.
     let canvas = NodeRef::<html::Div>::new();
     #[cfg(feature = "hydrate")]
@@ -121,7 +132,24 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
                 .into_js_value();
             let on_simulation = Closure::<dyn FnMut(bool)>::new(move |active: bool| simulating.set(active))
                 .into_js_value();
-            editor_js::mount(el.as_ref(), &initial, &on_change, &on_save, &on_error, &on_simulation);
+            let on_comment = Closure::<dyn FnMut(String, String, String)>::new(
+                move |element: String, label: String, text: String| {
+                    comment_id.set(element);
+                    comment_label.set(label);
+                    draft_comment.set(text);
+                    comment_open.set(true);
+                },
+            )
+            .into_js_value();
+            editor_js::mount(
+                el.as_ref(),
+                &initial,
+                &on_change,
+                &on_save,
+                &on_error,
+                &on_simulation,
+                &on_comment,
+            );
         });
     }
     #[cfg(not(feature = "hydrate"))]
@@ -234,7 +262,8 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
                              an Zwischenereignissen auslösen. Das Modell ist währenddessen gesperrt."
                         } else {
                             "Elemente aus der Palette links ziehen, Doppelklick zum Beschriften, Schraubenschlüssel ändert den Typ. \
-                             Pools gibt es horizontal und vertikal; das Pool-Symbol am Pool wechselt die Ausrichtung."
+                             Pools gibt es horizontal und vertikal; das Pool-Symbol am Pool wechselt die Ausrichtung. \
+                             T in der Palette setzt einen Kommentar als freien Text, 💬 am Element hinterlegt einen Kommentar."
                         }
                     }}
                 </span>
@@ -267,6 +296,32 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
                         view! { <div class="alert alert-error">{e.to_string()}</div> }
                     })
                 }}
+            </FormModal>
+
+            <FormModal
+                open=comment_open
+                title=Signal::derive(move || format!("Kommentar zu «{}»", comment_label.get()))
+                on_submit=submit_comment
+            >
+                <label class="floating-label">
+                    <span>"Kommentar"</span>
+                    <textarea
+                        class="textarea h-32 w-full"
+                        placeholder="Kommentar"
+                        bind:value=draft_comment
+                        on:keydown=move |ev| {
+                            // Strg+Enter speichert; Enter allein macht eine neue Zeile.
+                            if ev.key() == "Enter" && (ev.ctrl_key() || ev.meta_key()) {
+                                ev.prevent_default();
+                                submit_comment();
+                            }
+                        }
+                    ></textarea>
+                </label>
+                <p class="text-sm text-base-content/60">
+                    "Der Kommentar wird im Diagramm gespeichert (BPMN-Dokumentation des Elements) und mit 💬 am Element angezeigt. \
+                     Leer lassen, um ihn zu löschen. Strg+Enter speichert."
+                </p>
             </FormModal>
         </div>
     }
