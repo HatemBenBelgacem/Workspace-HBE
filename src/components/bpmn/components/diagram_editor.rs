@@ -263,7 +263,7 @@ fn Editor(diagram: BpmnDiagramContent) -> impl IntoView {
                         } else {
                             "Elemente aus der Palette links ziehen, Doppelklick zum Beschriften, Schraubenschlüssel ändert den Typ. \
                              Pools gibt es horizontal und vertikal; das Pool-Symbol am Pool wechselt die Ausrichtung. \
-                             💬 am Element hinterlegt einen Kommentar, das Anmerkungs-Symbol in der Palette setzt einen sichtbaren Kommentar."
+                             T in der Palette setzt einen Kommentar als freien Text, 💬 am Element hinterlegt einen Kommentar."
                         }
                     }}
                 </span>

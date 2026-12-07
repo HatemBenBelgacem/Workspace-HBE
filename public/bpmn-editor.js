@@ -453,15 +453,24 @@
   // ---------------------------------------------------------------------------------------------
   // Kommentare
   //
-  // Zwei Arten:
-  //  - Textanmerkung (bpmn:TextAnnotation): sichtbarer Kommentar im Diagramm, über die Palette oder
-  //    das Kontextmenü eines Elements (dann mit Assoziation verbunden). Erscheint auch im Bild-Export.
+  // Drei Arten:
+  //  - Freier Text: Kommentar ohne Rahmen, frei auf der Zeichenfläche platziert (Palette).
+  //    Technisch eine bpmn:TextAnnotation mit dem Attribut hbe:freierText="true"; bpmn-js zeichnet
+  //    sie hier ohne die eckige Klammer. Andere BPMN-Werkzeuge zeigen sie als normale Textanmerkung.
+  //  - Textanmerkung (bpmn:TextAnnotation): über das Kontextmenü eines Elements, mit Assoziation verbunden.
   //  - Hinterlegter Kommentar an einem Element: steht im Element als <bpmn:documentation> und wird
   //    mit einem Sprechblasen-Symbol am Element angezeigt. Bearbeitet wird er im Modalfenster der
   //    Leptos-Seite (Kontextmenü-Eintrag oder Klick auf das Symbol). Rückgängig machbar.
   // ---------------------------------------------------------------------------------------------
 
   var COMMENT_OVERLAY = "hbe-kommentar";
+  var HBE_NS = "https://workspace-hbe/bpmn";
+  var FREE_TEXT_ATTR = "hbe:freierText";
+
+  function isFreeText(element) {
+    var bo = element && element.businessObject;
+    return !!(bo && isType(element, "bpmn:TextAnnotation") && bo.$attrs && String(bo.$attrs[FREE_TEXT_ATTR]) === "true");
+  }
 
   function commentOf(element) {
     var bo = element && element.businessObject;
@@ -484,8 +493,27 @@
     }));
   }
 
-  function Comments(eventBus, overlays, elementRegistry, contextPad, palette, create, elementFactory, modeling, bpmnFactory) {
+  function Comments(
+    eventBus, overlays, elementRegistry, contextPad, palette, create, elementFactory, modeling, bpmnFactory, bpmnRenderer, bpmnjs
+  ) {
     var self = this;
+
+    // Freien Text wie eine Textanmerkung zeichnen, aber ohne die eckige Klammer.
+    // Ohne Text zeigt ein zarter gestrichelter Rahmen, wo das Feld liegt.
+    eventBus.on("render.shape", 1500, function (event, context) {
+      var element = context.element;
+      if (!isFreeText(element)) return;
+      var visual = bpmnRenderer.drawShape(context.gfx, element, context.attrs);
+      Array.prototype.slice.call(context.gfx.querySelectorAll("path")).forEach(function (path) { path.remove(); });
+      if (!String(element.businessObject.text || "").trim()) {
+        var hint = svg("rect", {
+          x: 0, y: 0, width: element.width, height: element.height,
+          fill: "none", stroke: "#b8c0cc", "stroke-dasharray": "4 3", "class": "hbe-freitext-leer",
+        });
+        context.gfx.appendChild(hint);
+      }
+      return visual;
+    });
     // Wird von hbeBpmn.mount gesetzt: Öffnet das Modalfenster (id, Bezeichnung, Text).
     this.onEdit = null;
     this.readOnly = false;
@@ -562,13 +590,17 @@
 
     this.getPaletteEntries = function () {
       function start(event) {
-        create.start(event, elementFactory.createShape({ type: "bpmn:TextAnnotation" }));
+        // Den Namensraum für hbe:freierText im Dokument anmelden, sonst geht das Attribut beim Speichern verloren.
+        bpmnjs.getDefinitions().$attrs["xmlns:hbe"] = HBE_NS;
+        var shape = elementFactory.createShape({ type: "bpmn:TextAnnotation", width: 160, height: 40 });
+        shape.businessObject.$attrs[FREE_TEXT_ATTR] = "true";
+        create.start(event, shape);
       }
       return {
-        "hbe-create-text-annotation": {
+        "hbe-create-free-text": {
           group: "artifact",
-          className: "bpmn-icon-text-annotation",
-          title: "Kommentar (Textanmerkung) anlegen",
+          className: "hbe-icon-freitext",
+          title: "Kommentar als freien Text anlegen",
           action: { dragstart: start, click: start },
         },
       };
@@ -576,6 +608,7 @@
   }
   Comments.$inject = [
     "eventBus", "overlays", "elementRegistry", "contextPad", "palette", "create", "elementFactory", "modeling", "bpmnFactory",
+    "bpmnRenderer", "bpmnjs",
   ];
 
   var CommentModule = { __init__: ["hbeComments"], hbeComments: ["type", Comments] };
@@ -587,6 +620,7 @@
     style.id = "hbe-bpmn-styles";
     style.textContent = [
       ".hbe-icon-vertical::before { display: inline-block; transform: rotate(90deg); }",
+      ".hbe-icon-freitext::before { content: 'T'; font: bold 22px/1 Georgia, serif; }",
       ".hbe-icon-kommentar::before { content: '\\1F4AC'; font-size: 15px; line-height: 22px; }",
       ".hbe-kommentar-badge { cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 3px;",
       "  background: #fff8c5; border: 1px solid #d4a72c; border-radius: 6px; box-shadow: 0 1px 2px rgba(0,0,0,.2); }",
